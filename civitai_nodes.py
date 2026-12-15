@@ -25,6 +25,11 @@ import requests
 import torch
 from PIL import Image
 
+try:
+    from . import h3_loras
+except ImportError:  # imported as a plain module by the tests
+    import h3_loras
+
 API_BASE = "https://orchestration.civitai.com"
 
 # Civitai's 2K table (width, height). 4K doubles both sides. Multiples of 32, 4 to 20 MP.
@@ -52,8 +57,7 @@ TERMINAL_OK = {"succeeded"}
 TERMINAL_BAD = {"failed", "expired", "canceled"}
 
 
-class CivitaiError(RuntimeError):
-    pass
+CivitaiError = h3_loras.CivitaiError
 
 
 def _headers(token):
@@ -71,7 +75,7 @@ def _resolve_token(token):
 
 
 def build_workflow(prompt, aspect_ratio, resolution, quantity, seed, diffusion_model="",
-                   output_format="png"):
+                   output_format="png", loras=None):
     """Request body for POST /v2/consumer/workflows (one imageGen step)."""
     w, h = ASPECT_RATIOS[aspect_ratio]
     s = RESOLUTION_SCALE[resolution]
@@ -88,6 +92,8 @@ def build_workflow(prompt, aspect_ratio, resolution, quantity, seed, diffusion_m
     }
     if diffusion_model.strip():
         inp["diffusionModel"] = diffusion_model.strip()
+    if loras:
+        inp["loras"] = dict(loras)  # {air: strength}, as Civitai's own handler sends it
     return {"steps": [{"$type": "imageGen", "input": inp}]}
 
 
@@ -208,22 +214,29 @@ class CivitaiMiniMaxH3Image:
                 "timeout_seconds": ("INT", {"default": 600, "min": 30, "max": 3600}),
                 "diffusion_model_air": ("STRING", {"default": "", "tooltip": "advanced: override model AIR; leave empty for Civitai's default H3 Image"}),
                 "output_format": (OUTPUT_FORMATS, {"default": "png"}),
+                "loras": ("CIVITAI_LORAS", {"tooltip": "H3 Image LoRAs from Civitai H3 LoRA Selector or Civitai LoRA Selector"}),
+                "add_trigger_words": ("BOOLEAN", {"default": False, "tooltip": "append the selected LoRAs' trigger words to the prompt"}),
             },
         }
 
     def generate(self, prompt, aspect_ratio, resolution, quantity, seed, dry_run_cost_only,
                  api_token="", allow_mature_content=False, buzz_currencies="",
-                 timeout_seconds=600, diffusion_model_air="", output_format="png"):
+                 timeout_seconds=600, diffusion_model_air="", output_format="png",
+                 loras=None, add_trigger_words=False):
         token = _resolve_token(api_token)
         if not prompt.strip():
             raise CivitaiError("Empty prompt.")
         currencies = [c.strip() for c in buzz_currencies.split(",") if c.strip()]
+        lora_map, words = h3_loras.resolve_stack(loras, token)
+        if add_trigger_words and words:
+            prompt = f"{prompt.rstrip()}\n{', '.join(words)}"
         body = build_workflow(prompt, aspect_ratio, resolution, quantity, seed,
-                              diffusion_model_air, output_format)
+                              diffusion_model_air, output_format, lora_map)
+        used = f" loras={lora_map}" if lora_map else ""
 
         if dry_run_cost_only:
             wf = submit(body, token, whatif=True, allow_mature=allow_mature_content, currencies=currencies, wait=0)
-            info = f"whatif: {wf.get('cost') or wf}"
+            info = f"whatif: {wf.get('cost') or wf}{used}"
             print(f"[CivitaiH3] {info}")
             blank = torch.zeros((1, 64, 64, 3), dtype=torch.float32)
             return (blank, info, json.dumps(wf))
@@ -243,10 +256,16 @@ class CivitaiMiniMaxH3Image:
             r.raise_for_status()
             tensors.append(_to_tensor(Image.open(io.BytesIO(r.content))))
         batch = torch.cat(tensors, dim=0) if len({t.shape for t in tensors}) == 1 else tensors[0]
-        info = f"workflow={wf.get('id')} images={len(urls)} cost={wf.get('cost')}"
+        info = f"workflow={wf.get('id')} images={len(urls)} cost={wf.get('cost')}{used}"
         print(f"[CivitaiH3] {info}")
         return (batch, info, json.dumps(wf))
 
 
-NODE_CLASS_MAPPINGS = {"CivitaiMiniMaxH3Image": CivitaiMiniMaxH3Image}
-NODE_DISPLAY_NAME_MAPPINGS = {"CivitaiMiniMaxH3Image": "Civitai MiniMax H3 Image ☁️"}
+NODE_CLASS_MAPPINGS = {
+    "CivitaiMiniMaxH3Image": CivitaiMiniMaxH3Image,
+    "CivitaiH3LoraSelector": h3_loras.CivitaiH3LoraSelector,
+}
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "CivitaiMiniMaxH3Image": "Civitai MiniMax H3 Image ☁️",
+    "CivitaiH3LoraSelector": "Civitai H3 LoRA Selector ☁️",
+}

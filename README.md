@@ -14,7 +14,7 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/markeglseder/ComfyUI-Civitai-MiniMax-H3-Image
 ```
 
-Restart ComfyUI. It only needs packages ComfyUI already ships (`requests`, `numpy`, `Pillow`, `torch`).
+Restart ComfyUI and reload the browser tab. It only needs packages ComfyUI already ships (`requests`, `numpy`, `Pillow`, `torch`).
 
 ## API key
 
@@ -39,19 +39,40 @@ A ComfyUI app started from the Dock or Start menu may not see variables set in y
 | `output_format` | `png` (default), `jpeg` or `webP`. |
 | `timeout_seconds` | How long to wait. A job that times out may still finish and be billed. |
 | `diffusion_model_air` | Optional compatible checkpoint AIR. |
+| `loras` | Optional. Connect either LoRA selector (below). |
+| `add_trigger_words` | Off by default. Appends the selected LoRAs' trigger words to the prompt. |
 
 Outputs: `image`, `info` (workflow id and cost) and `raw_json` (the full workflow response).
 
+## LoRAs
+
+Both selectors output the same `CIVITAI_LORAS` socket, and you can chain them.
+
+**`Civitai H3 LoRA Selector ☁️`** (included). Click **＋ Add H3 LoRA** to search Civitai's `MiniMax H3 Image` LoRAs
+with previews, sort them, or paste a model URL, AIR or version id. Each row has an on/off box, a version menu when
+there is more than one, and a strength. Mature results are hidden unless you tick **Mature** in the browser; this is
+separate from the node's `allow_mature_content`.
+
+**`Civitai LoRA Selector`** from [civitai-comfy-nodes](https://github.com/civitai/civitai-comfy-nodes) also connects.
+Its **Browse** button did not list H3 Image versions when this was written, so use its **Import from URL** with the
+H3 Image version's URL (the one with `?modelVersionId=`). A bare model URL can pick a version for another model.
+
+Before anything is submitted, the node looks each LoRA up on Civitai and stops with a message if it is not a
+`MiniMax H3 Image` LoRA or is not enabled for on-site generation. This matters because a price quote accepts LoRAs
+for other models, H3 **video** LoRAs included, and Civitai's generator does not support those on H3 Image.
+
 ## Cost
 
-Quoted by the live API in December 2026 for one 16:9 image: **23 Buzz at 2K, 86 at 4K**. Prices change, so use
+Quoted by the live API in December 2026 for one 16:9 image: **23 Buzz at 2K, 86 at 4K**. LoRAs can add to that,
+including a fee set by the LoRA's creator (a 2K quote with three LoRAs was 27). Prices change, so use
 `dry_run_cost_only` to check.
 
 ## Status
 
-- The request format was checked against Civitai's published API schema and accepted by live `whatif` quotes.
+- The request format was checked against Civitai's published API schema and accepted by live `whatif` quotes,
+  LoRAs included. Both selectors were tried in ComfyUI 0.49.1 with `dry_run_cost_only`.
 - **A real generation has not been run through this node yet.** Waiting, downloading and error handling are only
-  tested against a fake session.
+  tested against a fake session. No real generation has confirmed a LoRA's effect on the picture.
 - **Mature content is unconfirmed.** The API accepts the request and quotes it in yellow Buzz, but nobody has checked
   that a civitai.com key gets mature images back.
 

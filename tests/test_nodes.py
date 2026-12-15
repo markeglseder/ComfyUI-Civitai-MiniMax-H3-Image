@@ -5,6 +5,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import civitai_nodes as cn  # noqa: E402
+import h3_loras as hl  # noqa: E402
+
+AIR = "urn:air:minimaxh3image:lora:civitai:1@2"
+
+
+def version(base="MiniMax H3 Image", can=True, air=AIR):
+    return Resp({"modelName": "m", "versionName": "v", "baseModel": base, "canGenerate": can, "air": air})
 
 
 class Resp:
@@ -50,6 +57,39 @@ class NodeTests(unittest.TestCase):
             {"url": "u1"}, {"url": "u2", "blockedReason": "nsfw"}]}}]})
         self.assertEqual(urls, ["u1"])
         self.assertEqual(problems, ["blocked: nsfw"])
+
+    def test_loras_are_sent_as_an_air_strength_map(self):
+        inp = cn.build_workflow("p", "1:1", "2K", 1, 0, loras={AIR: 0.5})["steps"][0]["input"]
+        self.assertEqual(inp["loras"], {AIR: 0.5})
+        self.assertNotIn("loras", cn.build_workflow("p", "1:1", "2K", 1, 0)["steps"][0]["input"])
+
+    def test_selector_chains_and_skips_disabled_rows(self):
+        rows = '[{"air":"a","strength":0.7,"triggerWord":"w"},{"air":"b","on":false},{"air":""}]'
+        (stack,) = hl.CivitaiH3LoraSelector().stack(rows, loras=[{"air": "z", "strength": 1.0}])
+        self.assertEqual(stack, [{"air": "z", "strength": 1.0}, {"air": "a", "strength": 0.7, "triggerWord": "w"}])
+
+    def test_resolve_uses_civitais_air_and_collects_trigger_words(self):
+        # Civitai's official "Import from URL" can yield an `other` ecosystem; the lookup corrects it.
+        entry = {"air": "urn:air:other:lora:civitai:1@2", "strength": 0.8, "triggerWord": "grain"}
+        self.assertEqual(hl.resolve_stack([entry], session=Session(version())), ({AIR: 0.8}, ["grain"]))
+
+    def test_wrong_base_model_or_disabled_lora_is_refused(self):
+        for resp in (version(base="MiniMax H3"), version(can=False)):
+            with self.assertRaises(cn.CivitaiError):
+                hl.resolve_stack([{"air": AIR}], session=Session(resp))
+        with self.assertRaises(cn.CivitaiError):
+            hl.resolve_stack([{"air": "urn:air:sdxl:lora:huggingface:x@main"}], session=Session())
+
+    def test_pasted_references(self):
+        for ref, want in (
+            (AIR, ("version", 2)),
+            ("https://civitai.com/models/1/name?modelVersionId=2", ("version", 2)),
+            ("https://civitai.com/api/download/models/2", ("version", 2)),
+            ("https://civitai.red/models/1/name", ("model", 1)),
+            ("2", ("version", 2)),
+            ("nonsense", None),
+        ):
+            self.assertEqual(hl.parse_ref(ref), want, ref)
 
 
 if __name__ == "__main__":
