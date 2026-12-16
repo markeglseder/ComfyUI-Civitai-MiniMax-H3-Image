@@ -80,6 +80,23 @@ class NodeTests(unittest.TestCase):
         with self.assertRaises(cn.CivitaiError):
             hl.resolve_stack([{"air": "urn:air:sdxl:lora:huggingface:x@main"}], session=Session())
 
+    def test_browser_requests_retry_once_and_report_bad_replies(self):
+        s = Session(Resp({}, 503), Resp({"ok": 1}))
+        self.assertEqual(hl._get("models", session=s, sleep=lambda _: None), {"ok": 1})
+
+        class Html(Resp):
+            def json(self):
+                raise ValueError("no JSON")
+
+        with self.assertRaisesRegex(cn.CivitaiError, "isn't JSON"):
+            hl._get("models", session=Session(Html("<html>")))
+
+    def test_mature_toggle_sets_nsfw(self):
+        for mature, want in ((True, "true"), (False, "false")):
+            s = Session(Resp({"items": []}))
+            hl.search(mature=mature, session=s)
+            self.assertEqual(s.calls[0]["params"]["nsfw"], want)
+
     def test_pasted_references(self):
         for ref, want in (
             (AIR, ("version", 2)),

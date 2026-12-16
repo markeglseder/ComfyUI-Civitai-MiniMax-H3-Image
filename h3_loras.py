@@ -12,8 +12,10 @@ H3 Image. So each LoRA's base model is looked up first, and a wrong one never re
 """
 
 import json
+import logging
 import os
 import re
+import time
 
 import requests
 
@@ -27,20 +29,29 @@ class CivitaiError(RuntimeError):
     pass
 
 
-def _get(path, token="", params=None, session=requests):
+def _get(path, token="", params=None, session=requests, sleep=time.sleep):
     headers = dict(HEADERS)
     token = (token or "").strip() or os.environ.get("CIVITAI_API_TOKEN", "").strip()
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    try:
-        r = session.get(f"{SITE}/{path}", params=params, headers=headers, timeout=30)
-    except (requests.ConnectionError, requests.Timeout) as e:
-        raise CivitaiError(f"Could not reach Civitai: {e}") from e
+    for last in (False, True):  # Civitai's search has brief outages, so try twice
+        try:
+            r = session.get(f"{SITE}/{path}", params=params, headers=headers, timeout=30)
+        except requests.RequestException as e:
+            if last:
+                raise CivitaiError(f"Could not reach Civitai: {e}") from e
+        else:
+            if last or (r.status_code != 429 and r.status_code < 500):
+                break
+        sleep(1)
     if r.status_code == 404:
         raise CivitaiError(f"Civitai has no such resource ({path}).")
     if r.status_code >= 400:
         raise CivitaiError(f"Civitai lookup failed ({r.status_code}): {r.text[:200]}")
-    return r.json()
+    try:
+        return r.json()
+    except ValueError as e:
+        raise CivitaiError(f"Civitai sent a reply that isn't JSON ({r.status_code}): {r.text[:200]}") from e
 
 
 def version_id_of(air):
@@ -186,7 +197,11 @@ def register_routes():
         try:
             return web.json_response(await asyncio.to_thread(fn, *args))
         except CivitaiError as e:
+            logging.warning("Civitai H3 LoRA browser %s%s: %s", fn.__name__, args, e)
             return web.json_response({"error": str(e)}, status=400)
+        except Exception as e:  # otherwise the browser only shows "HTTP 500"
+            logging.exception("Civitai H3 LoRA browser %s%s failed", fn.__name__, args)
+            return web.json_response({"error": f"{type(e).__name__}: {e}"}, status=500)
 
     @routes.get("/civitai_h3/loras")
     async def _search(request):
